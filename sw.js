@@ -1,6 +1,6 @@
 /* Time Zone Helper service worker: network first, cache as a fallback so it works offline.
    Scoped to its own folder (registered as ./sw.js). */
-const CACHE = 'tzh-v1';
+const CACHE = 'tzh-v2';
 const SHELL = ['./', './index.html', './core.js', './app.js', './manifest.webmanifest',
   './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
