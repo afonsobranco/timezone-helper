@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Time Zone Helper</title>
+  <meta name="description" content="Compare times across zones, find meeting overlaps, convert “3pm Tokyo tomorrow”, and read cron schedules in plain English — DST-correct, all in your browser.">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Time Zones">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <script>
+    // Apply the saved theme before first paint.
+    try { const t = localStorage.getItem('tzh:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f0f2f5;
+      --border: #e2e5ea;
+      --border-strong: #cfd4dc;
+      --text: #141920;
+      --muted: #5b6472;
+      --faint: #8b93a0;
+      --accent: #0d9488;
+      --accent-strong: #0f766e;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(13, 148, 136, 0.11);
+      --danger: #c2410c;
+      --danger-soft: rgba(194, 65, 12, 0.09);
+      --s-night: #d5dbe4;
+      --s-day: #edf0f4;
+      --s-work: #8fdcd1;
+      --s-ov: #0d9488;
+      --cursor: #141920;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
+      --shadow-lg: 0 10px 30px rgba(16, 24, 40, 0.14);
+      --radius: 14px;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #0e1116; --surface: #161b22; --surface-2: #1d232c; --border: #272e38; --border-strong: #353e4b;
+        --text: #e6e9ee; --muted: #9aa3b0; --faint: #6c7584;
+        --accent: #2dd4bf; --accent-strong: #5eead4; --accent-ink: #062a26; --accent-soft: rgba(45, 212, 191, 0.12);
+        --danger: #fb923c; --danger-soft: rgba(251, 146, 60, 0.12);
+        --s-night: #12161d; --s-day: #262e3a; --s-work: #17675f; --s-ov: #2dd4bf; --cursor: #f3f5f8;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 34px rgba(0, 0, 0, 0.55);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0e1116; --surface: #161b22; --surface-2: #1d232c; --border: #272e38; --border-strong: #353e4b;
+      --text: #e6e9ee; --muted: #9aa3b0; --faint: #6c7584;
+      --accent: #2dd4bf; --accent-strong: #5eead4; --accent-ink: #062a26; --accent-soft: rgba(45, 212, 191, 0.12);
+      --danger: #fb923c; --danger-soft: rgba(251, 146, 60, 0.12);
+      --s-night: #12161d; --s-day: #262e3a; --s-work: #17675f; --s-ov: #2dd4bf; --cursor: #f3f5f8;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 34px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans);
+      font-variant-numeric: tabular-nums; min-height: 100vh; overflow-x: hidden;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 56px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+
+    /* Header */
+    header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+    .brand img { width: 38px; height: 38px; border-radius: 10px; flex: none; }
+    .brand h1 { font-size: 19px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+    .brand p { margin: 1px 0 0; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn {
+      display: inline-grid; place-items: center; min-width: 38px; height: 38px; padding: 0 9px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); box-shadow: var(--shadow);
+      font-size: 13px; font-weight: 600;
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+
+    /* Tabs */
+    .tabs { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 16px; }
+    .tabs button { border: 0; background: transparent; padding: 7px 16px; border-radius: 9px; color: var(--muted); font-weight: 600; font-size: 14px; display: inline-flex; gap: 7px; align-items: center; }
+    .tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    [role="tabpanel"][hidden] { display: none; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .card + .card { margin-top: 14px; }
+    .card-pad { padding: 16px; }
+    .label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; letter-spacing: 0.01em; }
+    .hint { color: var(--faint); font-size: 12.5px; }
+
+    .field {
+      width: 100%; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-strong);
+      background: var(--surface); outline: none; min-width: 0;
+    }
+    .field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .field::placeholder { color: var(--faint); }
+    select.field { padding-right: 28px; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 13px; border-radius: 10px;
+      border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; font-size: 14px; white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.small { height: 32px; padding: 0 10px; font-size: 13px; }
+    .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
+
+    /* Banner */
+    .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--accent); font-size: 14px; }
+    .banner span { flex: 1 1 220px; }
+    .banner[hidden] { display: none; }
+
+    /* Quick convert */
+    .qc-row { display: flex; gap: 8px; }
+    .qc-row .field { flex: 1; height: 46px; font-size: 16px; }
+    .qc-out { min-height: 22px; margin-top: 9px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    .qc-out strong { color: var(--text); }
+    .qc-out.err { color: var(--danger); }
+    .qc-out .note { flex-basis: 100%; color: var(--faint); font-size: 13px; }
+
+    /* Toolbar */
+    .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .tb-group { display: flex; flex-direction: column; min-width: 0; }
+    .date-ctl { display: flex; align-items: center; gap: 4px; }
+    .date-ctl .field { width: 150px; height: 38px; }
+    .date-ctl .icon-btn { box-shadow: none; }
+    .now-btn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+    .now-btn.live .dot { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18); }
+    .work-ctl { display: flex; align-items: center; gap: 6px; }
+    .work-ctl select { width: 78px; height: 38px; padding: 0 6px; }
+    .work-ctl .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-left: 4px; white-space: nowrap; }
+    .work-ctl input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+    .add-group { flex: 1 1 220px; position: relative; }
+
+    /* Combobox */
+    .listbox {
+      position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 5px; list-style: none;
+      background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); max-height: 340px; overflow-y: auto;
+    }
+    .listbox[hidden] { display: none; }
+    .listbox li { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+    .listbox li[aria-selected="true"], .listbox li:hover { background: var(--accent-soft); }
+    .listbox .o-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .listbox .o-time { font-weight: 600; text-align: right; }
+    .listbox .o-detail, .listbox .o-off { font-size: 12.5px; color: var(--muted); }
+    .listbox .o-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .listbox .o-off { text-align: right; }
+    .listbox .empty { display: block; color: var(--muted); cursor: default; }
+    .listbox .empty:hover { background: none; }
+
+    /* Rows */
+    .zones { position: relative; padding: 8px 16px 6px; user-select: none; -webkit-user-select: none; }
+    .rows { list-style: none; margin: 0; padding: 0; }
+    .grid { display: grid; grid-template-columns: 170px 104px minmax(0, 1fr) 72px; grid-template-areas: "info clock strip acts"; column-gap: 14px; align-items: center; }
+    .row { padding: 9px 0; border-bottom: 1px solid var(--border); }
+    .row:last-child { border-bottom: 0; }
+    .row.flash { animation: flash 1.1s ease; }
+    @keyframes flash { 0%, 40% { background: var(--accent-soft); } 100% { background: transparent; } }
+    .info { grid-area: info; min-width: 0; }
+    .name { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 15px; min-width: 0; }
+    .name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-strong); background: var(--accent-soft); padding: 2px 6px; border-radius: 99px; flex: none; }
+    .meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clock { grid-area: clock; text-align: right; line-height: 1.2; }
+    .clock .time { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+    .clock .time small { font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+    .clock .date { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+    .clock .date.shift { color: var(--accent-strong); font-weight: 600; }
+    .acts { grid-area: acts; display: flex; justify-content: flex-end; gap: 2px; }
+    .acts button { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--faint); display: grid; place-items: center; }
+    .acts button:hover { background: var(--surface-2); color: var(--text); }
+    .acts button svg { width: 17px; height: 17px; }
+
+    .strip { grid-area: strip; position: relative; height: 34px; border-radius: 8px; overflow: hidden; background: var(--s-day); touch-action: pan-y; cursor: ew-resize; }
+    .strip .seg { position: absolute; inset: 0; }
+    .strip .ov { position: absolute; inset: 0; pointer-events: none; background: var(--ov, none) top / 100% 3px no-repeat, var(--ov, none) bottom / 100% 3px no-repeat; }
+    .strip .hl { position: absolute; top: 0; bottom: 0; transform: translateX(-50%); display: grid; place-items: center; font-size: 11.5px; font-weight: 600; color: var(--muted); pointer-events: none; }
+    .strip .hl.work { color: #0b4f49; }
+    .strip .hl.edge-l { left: 4px !important; transform: none; }
+    .strip .hl.edge-r { left: auto !important; right: 4px; transform: none; }
+    .strip .hl.mid { color: var(--text); font-weight: 750; }
+    .strip .cur { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; margin-left: -1px; background: var(--cursor); pointer-events: none; }
+    :root[data-theme="dark"] .strip .hl.work { color: #c9f5ee; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .strip .hl.work { color: #c9f5ee; } }
+
+    .row.overlap { border-bottom: 0; border-top: 1px dashed var(--border-strong); }
+    .row.overlap .strip { height: 14px; background: var(--s-day); cursor: default; }
+    .row.overlap .name { font-size: 13.5px; }
+    .row.overlap .clock .time { font-size: 15px; }
+
+    /* Scrubber */
+    .scrub-row { padding: 4px 0 10px; }
+    .scrub { grid-area: strip; position: relative; height: 38px; touch-action: none; cursor: ew-resize; border-radius: 10px; }
+    .scrub .track { position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); }
+    .scrub .ticks { position: absolute; left: 0; right: 0; top: 50%; height: 12px; margin-top: -6px; background: repeating-linear-gradient(to right, var(--border-strong) 0 1px, transparent 1px calc(100% / 24)); opacity: 0.7; pointer-events: none; }
+    .scrub .thumb {
+      position: absolute; top: 50%; left: var(--pos); transform: translate(-50%, -50%); padding: 4px 10px; border-radius: 99px;
+      background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; white-space: nowrap; box-shadow: var(--shadow-lg); pointer-events: none;
+    }
+    .scrub:focus-visible { outline-offset: 0; }
+    .scrub-label { grid-area: info; font-size: 12.5px; color: var(--muted); }
+
+    /* Overlap summary */
+    .summary { padding: 12px 16px 14px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; }
+    .summary .chip { border: 1px solid var(--accent); color: var(--accent-strong); background: var(--accent-soft); border-radius: 99px; padding: 3px 10px; font-weight: 650; font-size: 13px; }
+    .summary .chip:hover { filter: brightness(1.05); }
+    .summary .txt { color: var(--muted); }
+    .summary .txt strong { color: var(--text); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0 16px 14px; font-size: 12px; color: var(--muted); }
+    .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1px solid var(--border); }
+
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px; }
+
+    /* Cron */
+    .cron-input { font-family: var(--mono); font-size: 18px; height: 50px; letter-spacing: 0.02em; }
+    .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .examples button { font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; padding: 4px 8px; color: var(--muted); }
+    .examples button:hover { color: var(--text); border-color: var(--border-strong); }
+    .fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 14px; }
+    .fbox { border: 1px solid var(--border); border-radius: 10px; padding: 7px 6px; text-align: center; background: var(--surface-2); min-width: 0; }
+    .fbox code { display: block; font-family: var(--mono); font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fbox span { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fbox.bad { border-color: var(--danger); background: var(--danger-soft); }
+    .fbox.bad code { color: var(--danger); }
+    .desc { font-size: 19px; font-weight: 650; line-height: 1.35; margin: 16px 0 0; letter-spacing: -0.005em; }
+    .desc.err { color: var(--danger); font-size: 15.5px; font-weight: 600; }
+    .notes { margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13.5px; }
+    .notes li { margin-top: 4px; }
+
+    .opts { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 14px; align-items: end; }
+    .switch { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+    .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .switch .knob { flex: none; width: 42px; height: 24px; border-radius: 99px; background: var(--border-strong); position: relative; transition: background .15s; margin-top: 1px; }
+    .switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+    .switch input:checked + .knob { background: var(--accent); }
+    .switch input:checked + .knob::after { transform: translateX(18px); }
+    .switch input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .switch b { display: block; font-size: 14.5px; }
+    .switch small { display: block; color: var(--muted); font-size: 12.5px; }
+    .seg-ctl { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+    .seg-ctl button { border: 0; background: var(--surface); padding: 0 12px; height: 38px; font-weight: 600; font-size: 14px; color: var(--muted); }
+    .seg-ctl button + button { border-left: 1px solid var(--border-strong); }
+    .seg-ctl button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); }
+
+    .dst-note { margin-top: 14px; padding: 11px 13px; border-radius: 10px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); font-size: 14px; }
+    .dst-note[hidden] { display: none; }
+    .dst-note p { margin: 0; }
+    .dst-note p + p { margin-top: 5px; color: var(--muted); font-size: 13px; }
+
+    .runs { list-style: none; margin: 0; padding: 0; }
+    .runs li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
+    .runs li:first-child { border-top: 0; }
+    .runs .n { color: var(--faint); font-size: 12.5px; font-weight: 600; }
+    .runs .when { font-weight: 650; min-width: 0; }
+    .runs .when small { color: var(--muted); font-weight: 500; font-size: 12.5px; margin-left: 4px; }
+    .runs .utc { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
+    .runs .rel { grid-column: 2; color: var(--muted); font-size: 12.5px; }
+    .runs .shift { grid-column: 2 / -1; color: var(--danger); font-size: 12.5px; }
+    .runs-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 14px 16px 8px; }
+    .runs-head h2 { font-size: 15px; margin: 0; }
+    .empty-state { padding: 18px 16px; color: var(--muted); }
+
+    footer { margin-top: 26px; text-align: center; color: var(--faint); font-size: 12.5px; }
+    footer a { color: var(--muted); }
+
+    .toast {
+      position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+      background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 99px; font-weight: 600; font-size: 14px; transition: .2s; z-index: 50; max-width: calc(100vw - 32px);
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    /* Narrow screens */
+    @media (max-width: 759px) {
+      .grid { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "info clock acts" "strip strip strip"; column-gap: 8px; row-gap: 8px; }
+      .acts { gap: 0; }
+      .acts button { width: 30px; }
+      .scrub-row { grid-template-areas: "strip strip strip"; }
+      .scrub-label { display: none; }
+      .strip .hl.minor { display: none; }
+      .row.overlap { row-gap: 6px; }
+      .opts { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .wrap { padding-top: 14px; }
+      .brand p { display: none; }
+      .toolbar { gap: 10px; padding: 12px; }
+      .zones { padding: 6px 12px 4px; }
+      .summary, .legend, .actions { padding-left: 12px; padding-right: 12px; }
+      .card-pad { padding: 14px 12px; }
+      .tb-group.date-g { flex: 1 1 100%; }
+      .date-ctl .field { flex: 1; width: auto; }
+      .work-g { flex: 1 1 100%; }
+      .work-ctl select { flex: 1; width: auto; }
+      .add-group { flex-basis: 100%; }
+      .qc-row .btn { padding: 0 11px; }
+      .fields { gap: 4px; }
+      .fbox code { font-size: 13.5px; }
+      .fbox span { font-size: 10px; }
+      .desc { font-size: 17px; }
+      .runs li { padding: 10px 12px; }
+      .runs-head { padding: 12px 12px 8px; }
+      .cron-input { font-size: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img src="icons/favicon.svg" alt="" width="38" height="38">
+        <div>
+          <h1>Time Zone Helper</h1>
+          <p>Meeting overlaps, quick conversions and cron in plain English</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="clockFmt" type="button" aria-pressed="false" title="Switch between 24-hour and 12-hour clock">24h</button>
+      <button class="icon-btn" id="themeBtn" type="button"></button>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" id="tab-zones" aria-controls="panel-zones" aria-selected="true">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Zones
+      </button>
+      <button role="tab" id="tab-cron" aria-controls="panel-cron" aria-selected="false" tabindex="-1">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Cron
+      </button>
+    </div>
+
+    <!-- ───────── Zones ───────── -->
+    <section id="panel-zones" role="tabpanel" aria-labelledby="tab-zones">
+      <div class="banner" id="sharedBanner" hidden>
+        <span>You're viewing places from a shared link.</span>
+        <button class="btn small primary" type="button" id="keepShared">Keep these places</button>
+        <button class="btn small" type="button" id="restoreMine">Back to mine</button>
+      </div>
+
+      <div class="card card-pad">
+        <label class="label" for="qc">Quick convert</label>
+        <div class="qc-row">
+          <input class="field" id="qc" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go"
+            placeholder="15:00 New York · 3pm Tokyo tomorrow · 9:30 UTC" aria-describedby="qcOut">
+          <button class="btn" type="button" id="qcClear" aria-label="Clear and go back to now" hidden>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="qc-out" id="qcOut" aria-live="polite"><span class="hint">Type a time and a place. Without a date it uses the selected day; try “tomorrow”, “fri” or “20 mar”.</span></div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="tb-group date-g">
+            <label class="label" for="dateIn" id="dateLbl">Date</label>
+            <div class="date-ctl">
+              <button class="icon-btn" type="button" id="prevDay" aria-label="Previous day"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+              <input class="field" type="date" id="dateIn">
+              <button class="icon-btn" type="button" id="nextDay" aria-label="Next day"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+              <button class="btn now-btn" type="button" id="nowBtn" aria-label="Jump to now"><span class="dot" aria-hidden="true"></span>Now</button>
+            </div>
+          </div>
+          <div class="tb-group work-g">
+            <span class="label" id="workLbl">Working hours (local)</span>
+            <div class="work-ctl" role="group" aria-labelledby="workLbl">
+              <select class="field" id="workStart" aria-label="Working hours start"></select>
+              <span aria-hidden="true">–</span>
+              <select class="field" id="workEnd" aria-label="Working hours end"></select>
+              <label class="chk"><input type="checkbox" id="weekdays" checked> Mon–Fri</label>
+            </div>
+          </div>
+          <div class="tb-group add-group">
+            <label class="label" for="addIn">Add a place</label>
+            <input class="field" id="addIn" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="addList"
+              autocomplete="off" spellcheck="false" placeholder="City, country or zone, e.g. São Paulo">
+            <ul class="listbox" id="addList" role="listbox" aria-label="Matching places" hidden></ul>
+          </div>
+        </div>
+
+        <div class="zones" id="zones">
+          <ul class="rows" id="rows" aria-label="Places"></ul>
+          <div class="grid scrub-row">
+            <div class="scrub-label" id="scrubLbl">Drag to change the time</div>
+            <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Time of day in your home zone" aria-valuemin="0" aria-valuemax="1425">
+              <div class="track"></div><div class="ticks"></div>
+              <div class="thumb" id="thumb">--:--</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary" id="summary" aria-live="polite"></div>
+        <div class="legend" aria-hidden="true">
+          <span><i style="background:var(--s-work)"></i>Working hours</span>
+          <span><i style="background:var(--s-day)"></i>Daytime</span>
+          <span><i style="background:var(--s-night)"></i>Night (22–07)</span>
+          <span><i style="background:var(--s-ov)"></i>Everyone working</span>
+        </div>
+        <div class="actions">
+          <button class="btn" type="button" id="copyText"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>Copy as text</button>
+          <button class="btn" type="button" id="copyLink"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Copy link</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── Cron ───────── -->
+    <section id="panel-cron" role="tabpanel" aria-labelledby="tab-cron" hidden>
+      <div class="card card-pad">
+        <label class="label" for="cronIn">Cron expression</label>
+        <input class="field cron-input" id="cronIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="cronDesc">
+        <div class="examples" aria-label="Examples">
+          <button type="button">17 6 * * *</button>
+          <button type="button">*/15 9-17 * * MON-FRI</button>
+          <button type="button">0 0 1 * *</button>
+          <button type="button">30 8 * * 1-5</button>
+          <button type="button">0 */6 * * *</button>
+          <button type="button">@weekly</button>
+        </div>
+        <div class="fields" id="cronFields" aria-hidden="true"></div>
+        <p class="desc" id="cronDesc" aria-live="polite"></p>
+        <ul class="notes" id="cronNotes"></ul>
+      </div>
+
+      <div class="card card-pad">
+        <div class="opts">
+          <label class="switch">
+            <input type="checkbox" id="cronUtc" checked>
+            <span class="knob" aria-hidden="true"></span>
+            <span><b>This runs in UTC</b><small>GitHub Actions and most cloud schedulers read cron in UTC. Turn off for a server crontab that uses its own zone.</small></span>
+          </label>
+          <div>
+            <label class="label" for="cronZone" id="cronZoneLbl">Show times in</label>
+            <select class="field" id="cronZone"></select>
+          </div>
+          <div>
+            <span class="label" id="countLbl">Next runs</span>
+            <div class="seg-ctl" role="group" aria-labelledby="countLbl">
+              <button type="button" data-n="5" aria-pressed="true">5</button>
+              <button type="button" data-n="10" aria-pressed="false">10</button>
+            </div>
+          </div>
+        </div>
+        <div class="dst-note" id="dstNote" hidden></div>
+      </div>
+
+      <div class="card">
+        <div class="runs-head"><h2 id="runsTitle">Next runs</h2><span class="hint" id="runsHint"></span></div>
+        <ol class="runs" id="runs" aria-labelledby="runsTitle"></ol>
+      </div>
+    </section>
+
+    <footer>
+      Everything runs in your browser. Time zone rules come from your browser's built-in database.<br>
+      <a href="https://github.com/afonsobranco/timezone-helper">Source on GitHub</a>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
