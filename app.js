@@ -140,10 +140,25 @@
     return h === 0 ? '12a' : h < 12 ? h + 'a' : h === 12 ? '12p' : (h - 12) + 'p';
   }
   let toastTimer = 0;
-  function toast(msg) {
+  function hideToast() {
+    clearTimeout(toastTimer);
     const el = $('#toast');
-    el.textContent = msg; el.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+    el.classList.remove('show', 'has-act');
+  }
+  /* One line, ~4 s (5 s with an action such as Undo). */
+  function toast(msg, action) {
+    const el = $('#toast');
+    el.textContent = '';
+    const m = document.createElement('span'); m.className = 'msg'; m.textContent = msg; el.appendChild(m);
+    el.classList.toggle('has-act', !!action);
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'undo'; b.textContent = action.label;
+      b.addEventListener('click', () => { hideToast(); action.run(); });
+      el.appendChild(b);
+    }
+    el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, action ? 5000 : 4000);
   }
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch {
@@ -404,7 +419,10 @@
     const i = +b.closest('.row').dataset.i;
     if (b.dataset.act === 'remove') {
       const [z] = state.zones.splice(i, 1);
-      toast(`Removed ${z.label}`);
+      toast(`Removed ${z.label}`, { label: 'Undo', run: () => {
+        state.zones.splice(Math.min(i, state.zones.length), 0, z);
+        zonesChanged();
+      } });
     } else if (b.dataset.act === 'home') {
       const [z] = state.zones.splice(i, 1);
       state.zones.unshift(z);
@@ -512,17 +530,25 @@
   // Quick convert
   const qc = $('#qc'), qcOut = $('#qcOut');
   const qcHint = qcOut.innerHTML;
-  let qcTimer = 0, qcPending = null;
+  let qcTimer = 0, qcErrTimer = 0, qcPending = null;
   function runQuick(final) {
     const v = qc.value.trim();
     $('#qcClear').hidden = !v;
     if (!v) { qcOut.className = 'qc-out'; qcOut.innerHTML = qcHint; return; }
     const r = T.parseQuick(v, { homeZone: home(), now: Date.now(), baseT: state.t });
+    clearTimeout(qcErrTimer);
     if (r.error !== undefined) {
-      qcOut.className = 'qc-out' + (final ? ' err' : '');
+      if (!final) { // still typing: dim the old result, explain only if it stays unreadable
+        qcOut.classList.add('stale');
+        qcErrTimer = setTimeout(() => runQuick(true), 700);
+        return;
+      }
+      qcOut.className = 'qc-out err';
       qcOut.innerHTML = `<span>${esc(r.error || '')}</span>`;
+      qc.setAttribute('aria-invalid', 'true');
       return;
     }
+    qc.setAttribute('aria-invalid', 'false');
     setTime(r.t, false);
     const p = T.wallParts(r.zone, r.t), hp = T.wallParts(home(), r.t);
     const inList = state.zones.some(z => T.canonical(z.zone) === T.canonical(r.zone));
@@ -534,10 +560,15 @@
       (qcPending ? `<button type="button" class="btn small" id="qcAdd">Add ${esc(r.label)}</button>` : '') +
       (r.note ? `<span class="note">${esc(r.note)}</span>` : '');
   }
-  function clearQuick() { qc.value = ''; qcPending = null; runQuick(); }
-  qc.addEventListener('input', () => { clearTimeout(qcTimer); qcTimer = setTimeout(() => runQuick(false), 280); });
+  function clearQuick() { clearTimeout(qcTimer); clearTimeout(qcErrTimer); qc.value = ''; qcPending = null; qc.setAttribute('aria-invalid', 'false'); runQuick(); }
+  // Live: convert 300 ms after typing stops; if it still can't be read after 1 s, say why.
+  qc.addEventListener('input', () => {
+    clearTimeout(qcTimer); clearTimeout(qcErrTimer);
+    qc.setAttribute('aria-invalid', 'false');
+    qcTimer = setTimeout(() => runQuick(false), 300);
+  });
   qc.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(qcTimer); runQuick(true); }
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(qcTimer); clearTimeout(qcErrTimer); runQuick(true); }
     if (e.key === 'Escape' && qc.value) { e.preventDefault(); clearQuick(); }
   });
   qcOut.addEventListener('click', e => {
@@ -606,12 +637,14 @@
     const expr = cronIn.value;
     state.cron.expr = expr;
     const fieldsEl = $('#cronFields'), desc = $('#cronDesc'), notes = $('#cronNotes'), runsEl = $('#runs'), dst = $('#dstNote');
-    const NAMES = ['minute', 'hour', 'day (month)', 'month', 'day (week)'];
+    const NAMES = ['min', 'hour', 'dom', 'month', 'dow'];
+    const FULL = ['minute', 'hour', 'day of month', 'month', 'day of week'];
     let spec = null, err = null;
     try { spec = T.parseCron(expr); } catch (e) { err = e; }
     const toks = (spec ? spec.source : expr.trim()).split(/\s+/);
-    fieldsEl.innerHTML = NAMES.map((n, i) => `<div class="fbox${err && err.field === i ? ' bad' : ''}"><code>${esc(toks[i] ?? '·')}</code><span>${n}</span></div>`).join('');
+    fieldsEl.innerHTML = NAMES.map((n, i) => `<div class="fbox${err && err.field === i ? ' bad' : ''}" title="${FULL[i]}"><code>${esc(toks[i] ?? '·')}</code><span>${n}</span></div>`).join('');
     persist(); syncHash();
+    cronIn.setAttribute('aria-invalid', String(!!err));
     if (err) {
       desc.className = 'desc err'; desc.textContent = err.message || String(err);
       notes.innerHTML = ''; runsEl.innerHTML = ''; dst.hidden = true; $('#runsHint').textContent = '';
@@ -703,6 +736,7 @@
 
   const tabs = $$('[role=tab]');
   function showTab(name, focus) {
+    if (name !== state.tab) hideToast();
     state.tab = name;
     tabs.forEach(t => {
       const on = t.id === 'tab-' + name;
@@ -733,7 +767,15 @@
     const label = { auto: 'follows system', light: 'light', dark: 'dark' }[mode];
     btn.setAttribute('aria-label', `Theme: ${label}. Switch to ${next === 'auto' ? 'system' : next}.`);
     btn.title = `Theme: ${label}`;
+    syncThemeColor();
   }
+  function syncThemeColor() {
+    const dark = document.documentElement.dataset.theme === 'dark' ||
+      (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = dark ? '#0e1116' : '#f6f7f9';
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', syncThemeColor);
   let themeMode = (() => { try { const t = localStorage.getItem(THEME); return THEMES.includes(t) ? t : 'auto'; } catch { return 'auto'; } })();
   applyTheme(themeMode);
   $('#themeBtn').addEventListener('click', () => {

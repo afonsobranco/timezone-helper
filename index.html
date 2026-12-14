@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Time Zone Helper</title>
   <meta name="description" content="Compare times across zones, find meeting overlaps, convert “3pm Tokyo tomorrow”, and read cron schedules in plain English — DST-correct, all in your browser.">
-  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f7f9">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
@@ -17,6 +16,10 @@
   <script>
     // Apply the saved theme before first paint.
     try { const t = localStorage.getItem('tzh:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+    try {
+      const d = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.querySelector('meta[name="theme-color"]').content = d === 'dark' ? '#0e1116' : '#f6f7f9';
+    } catch (e) {}
   </script>
   <style>
     :root {
@@ -80,7 +83,7 @@
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-    .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 56px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 96px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 
     /* Header */
     header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
@@ -134,9 +137,10 @@
     /* Quick convert */
     .qc-row { display: flex; gap: 8px; }
     .qc-row .field { flex: 1; height: 46px; font-size: 16px; }
-    .qc-out { min-height: 22px; margin-top: 9px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    .qc-out { min-height: 44px; margin-top: 9px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
     .qc-out strong { color: var(--text); }
     .qc-out.err { color: var(--danger); }
+    .qc-out.stale { opacity: .45; }
     .qc-out .note { flex-basis: 100%; color: var(--faint); font-size: 13px; }
 
     /* Toolbar */
@@ -243,7 +247,7 @@
     .fbox span { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .fbox.bad { border-color: var(--danger); background: var(--danger-soft); }
     .fbox.bad code { color: var(--danger); }
-    .desc { font-size: 19px; font-weight: 650; line-height: 1.35; margin: 16px 0 0; letter-spacing: -0.005em; }
+    .desc { font-size: 19px; font-weight: 650; line-height: 1.35; margin: 16px 0 0; letter-spacing: -0.005em; min-height: 3.1em; }
     .desc.err { color: var(--danger); font-size: 15.5px; font-weight: 600; }
     .notes { margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13.5px; }
     .notes li { margin-top: 4px; }
@@ -282,19 +286,23 @@
     .empty-state { padding: 18px 16px; color: var(--muted); }
 
     footer { margin-top: 26px; text-align: center; color: var(--faint); font-size: 12.5px; }
-    footer a { color: var(--muted); }
+    footer a { color: var(--muted); display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
 
     .toast {
-      position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
-      background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 99px; font-weight: 600; font-size: 14px; transition: .2s; z-index: 50; max-width: calc(100vw - 32px);
+      position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; visibility: hidden;
+      display: flex; align-items: center; gap: 4px; background: var(--text); color: var(--bg); padding: 0 16px; min-height: 44px; border-radius: 99px;
+      font-weight: 600; font-size: 14px; transition: opacity .2s, transform .2s, visibility .2s; z-index: 50; max-width: calc(100vw - 32px);
     }
-    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); visibility: visible; }
+    .toast.has-act { padding-right: 6px; pointer-events: auto; }
+    .toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toast .undo { flex: none; border: 0; background: transparent; font-weight: 750; font-size: 14px; padding: 0 12px; min-height: 44px; border-radius: 99px; text-decoration: underline; }
+    .toast .undo { color: color-mix(in srgb, var(--accent) 70%, var(--bg)); }
 
     /* Narrow screens */
     @media (max-width: 759px) {
       .grid { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "info clock acts" "strip strip strip"; column-gap: 8px; row-gap: 8px; }
       .acts { gap: 0; }
-      .acts button { width: 30px; }
       .scrub-row { grid-template-areas: "strip strip strip"; }
       .scrub-label { display: none; }
       .strip .hl.minor { display: none; }
@@ -304,7 +312,7 @@
     @media (max-width: 520px) {
       .wrap { padding-top: 14px; }
       .brand p { display: none; }
-      .hub-link { padding: 0; min-width: 38px; }
+      .hub-link { padding: 0; min-width: 44px; }
       .hub-link span { display: none; }
       .toolbar { gap: 10px; padding: 12px; }
       .zones { padding: 6px 12px 4px; }
@@ -323,6 +331,25 @@
       .runs li { padding: 10px 12px; }
       .runs-head { padding: 12px 12px 8px; }
       .cron-input { font-size: 16px; }
+    }
+    /* Touch / small screens: 16px fields and 44px targets */
+    @media (pointer: coarse), (max-width: 520px) {
+      .field, select.field { font-size: 16px; height: 44px; }
+      .icon-btn { min-width: 44px; height: 44px; }
+      .hub-link { min-height: 44px; }
+      .btn, .seg-ctl button { height: 44px; }
+      .btn.small { height: 44px; }
+      .tabs button { min-height: 44px; }
+      .date-ctl .field, .work-ctl select { height: 44px; }
+      .acts button { width: 44px; height: 44px; }
+      .examples button { min-height: 44px; padding: 4px 10px; }
+      .summary .chip { min-height: 44px; display: inline-flex; align-items: center; }
+      .work-ctl .chk { min-height: 44px; }
+      .work-ctl input[type=checkbox] { width: 22px; height: 22px; }
+      .switch { min-height: 44px; }
+      .scrub { height: 44px; }
+      #qcClear { min-width: 44px; padding: 0; }
+      .brand img { width: 34px; height: 34px; }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   </style>
@@ -365,13 +392,13 @@
       <div class="card card-pad">
         <label class="label" for="qc">Quick convert</label>
         <div class="qc-row">
-          <input class="field" id="qc" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go"
+          <input class="field" id="qc" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"
             placeholder="15:00 New York · 3pm Tokyo tomorrow · 9:30 UTC" aria-describedby="qcOut">
           <button class="btn" type="button" id="qcClear" aria-label="Clear and go back to now" hidden>
             <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
-        <div class="qc-out" id="qcOut" aria-live="polite"><span class="hint">Type a time and a place. Without a date it uses the selected day; try “tomorrow”, “fri” or “20 mar”.</span></div>
+        <div class="qc-out" id="qcOut" aria-live="polite"><span class="hint">Type a time and a place; it converts as you type. Without a date it uses the selected day; try “tomorrow”, “fri” or “20 mar”.</span></div>
       </div>
 
       <div class="card">
@@ -397,7 +424,7 @@
           <div class="tb-group add-group">
             <label class="label" for="addIn">Add a place</label>
             <input class="field" id="addIn" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="addList"
-              autocomplete="off" spellcheck="false" placeholder="City, country or zone, e.g. São Paulo">
+              autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="City, country or zone, e.g. São Paulo">
             <ul class="listbox" id="addList" role="listbox" aria-label="Matching places" hidden></ul>
           </div>
         </div>
@@ -431,7 +458,7 @@
     <section id="panel-cron" role="tabpanel" aria-labelledby="tab-cron" hidden>
       <div class="card card-pad">
         <label class="label" for="cronIn">Cron expression</label>
-        <input class="field cron-input" id="cronIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="cronDesc">
+        <input class="field cron-input" id="cronIn" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="cronDesc">
         <div class="examples" aria-label="Examples">
           <button type="button">17 6 * * *</button>
           <button type="button">*/15 9-17 * * MON-FRI</button>
